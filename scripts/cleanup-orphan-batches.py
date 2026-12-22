@@ -547,6 +547,7 @@ def main() -> int:
     print(f"  停滞 PROCESSING:       {len(force_failable)}")
     print(f"  FAILED totals 不整合:  {len(failed_totals_fixable)}")
 
+    repair_errors = 0
     if args.fix_gsi:
         applied = 0
         for item in fixable_gsi:
@@ -554,6 +555,7 @@ def main() -> int:
                 fix_gsi(table, item)
                 applied += 1
             except Exception as exc:  # noqa: BLE001
+                repair_errors += 1
                 print(
                     f"  failed (batchJobId={item.get('batchJobId', '?')}): {exc}"
                 )
@@ -566,6 +568,7 @@ def main() -> int:
                 if force_fail(table, item, now):
                     applied += 1
             except Exception as exc:  # noqa: BLE001
+                repair_errors += 1
                 print(
                     f"  failed (batchJobId={item.get('batchJobId', '?')}): {exc}"
                 )
@@ -577,6 +580,7 @@ def main() -> int:
                 fix_failed_totals(table, item)
                 applied += 1
             except Exception as exc:  # noqa: BLE001
+                repair_errors += 1
                 print(
                     f"  failed (batchJobId={item.get('batchJobId', '?')}): {exc}"
                 )
@@ -587,6 +591,9 @@ def main() -> int:
             "--fix-gsi / --force-fail / --fix-failed-totals で適用",
         )
 
+    if repair_errors:
+        print(f"repair errors: {repair_errors}")
+        return 1
     return 0
 
 

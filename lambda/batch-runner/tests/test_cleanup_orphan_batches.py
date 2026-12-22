@@ -176,9 +176,81 @@ def test_main_loop_continues_after_unexpected_item_error(
         ["cleanup-orphan-batches.py", "--table", "BatchTable", "--force-fail"],
     )
 
-    assert cleanup.main() == 0
+    assert cleanup.main() == 1
 
     out = capsys.readouterr().out
     assert applied == ["b-next"]
     assert "failed (batchJobId=b-boom): throttled" in out
     assert "force-fail applied: 1" in out
+    assert "repair errors: 1" in out
+
+
+def test_fix_gsi_main_returns_nonzero_when_repair_errors_remain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _meta("b-gsi", "PROCESSING")
+
+    class FakeDdb:
+        def Table(self, name: str) -> Any:
+            return object()
+
+    monkeypatch.setattr(cleanup.boto3, "resource", lambda *a, **k: FakeDdb())
+    monkeypatch.setattr(cleanup, "scan_meta_items", lambda table: iter([item]))
+    monkeypatch.setattr(
+        cleanup,
+        "classify",
+        lambda item, stale_sec, now: (["GSI1PK drift"], "fix-gsi"),
+    )
+    monkeypatch.setattr(
+        cleanup, "fix_gsi", lambda table, item: (_ for _ in ()).throw(
+            ClientError({"Error": {"Code": "AccessDeniedException"}}, "UpdateItem")
+        )
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["cleanup-orphan-batches.py", "--table", "BatchTable", "--fix-gsi"],
+    )
+
+    assert cleanup.main() == 1
+
+
+def test_fix_failed_totals_main_returns_nonzero_when_repair_errors_remain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _meta("b-totals", "FAILED")
+
+    class FakeTable:
+        def update_item(self, **kwargs: Any) -> None:
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException"}}, "UpdateItem"
+            )
+
+    class FakeDdb:
+        def Table(self, name: str) -> FakeTable:
+            return FakeTable()
+
+    monkeypatch.setattr(cleanup.boto3, "resource", lambda *a, **k: FakeDdb())
+    monkeypatch.setattr(cleanup, "scan_meta_items", lambda table: iter([item]))
+    monkeypatch.setattr(
+        cleanup,
+        "classify",
+        lambda item, stale_sec, now: (["FAILED totals mismatch"], "fix-failed-totals"),
+    )
+    monkeypatch.setattr(
+        cleanup,
+        "fix_failed_totals",
+        lambda table, item: table.update_item(),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "cleanup-orphan-batches.py",
+            "--table",
+            "BatchTable",
+            "--fix-failed-totals",
+        ],
+    )
+
+    assert cleanup.main() == 1
